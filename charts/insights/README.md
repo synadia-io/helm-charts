@@ -275,8 +275,9 @@ extraVolumeMounts:
 ### Notification secrets
 
 Notification endpoints under `config.notifications` read `${NAME}` in `url`,
-`auth-user` and `auth-token` from environment variable `NAME`, so their secrets
-stay out of `values.yaml`. Map a Secret key to the variable with `extraEnv`:
+`auth-user`, `auth-token`, `api-key`, `routing-key`, `site` and `headers` values
+from environment variable `NAME`, so their secrets stay out of `values.yaml`.
+Map a Secret key to the variable with `extraEnv`:
 
 ```yaml
 config:
@@ -361,7 +362,7 @@ the PVC, made through a StorageClass that allows expansion.
 to the application's DuckDB limit, `config.db.memory-limit` (default `4GiB`):
 
 ```
-limits.memory >= db.memory-limit + 2Gi + Go allowance + 128Mi
+limits.memory >= db.memory-limit + 2Gi + Go allowance + 320Mi
 ```
 
 DuckDB keeps the memory it tracks under `db.memory-limit`, but the process
@@ -373,9 +374,9 @@ the live heap is about 64 MiB plus 128 MiB per fleet unit, as defined in the
 an allowance of about 400 MiB for one unit and 2.6 GiB for ten. The embedded
 sink, the default, adds its NATS server's JetStream memory to that heap;
 `insights ops sizing` measures the live heap of a running instance, that memory
-included. The 128 MiB is the binary and memory that is neither Go's nor
+included. The 320 MiB is the binary and memory that is neither Go's nor
 DuckDB's. With the default limit and an external sink, 8 GiB leaves Go about
-1.9 GiB, enough for about seven units:
+1.7 GiB, enough for about six units:
 
 ```yaml
 config:
@@ -395,7 +396,7 @@ headroom, but not below the commit floor `insights ops sizing` estimates. With
 and 2 GiB per system.
 
 Insights derives Go's soft memory limit from the pod's limit: what is left once
-each system has its `db.memory-limit` and 2 GiB, less 128 MiB. The chart
+each system has its `db.memory-limit` and 2 GiB, less 320 MiB. The chart
 therefore sets no `GOMEMLIMIT`. Set `config.go.memory-limit` to override the
 derived limit, or on a cgroup v1 node, where Insights cannot see the pod's limit
 and sets none; a `GOMEMLIMIT` in `extraEnv` overrides both. When the pod leaves
