@@ -658,6 +658,22 @@ entries:
     version: 0.1.0
   insights:
   - apiVersion: v2
+    appVersion: 1.3.0
+    created: "2026-12-02T00:24:13.006770397Z"
+    description: Real-time observability for NATS infrastructure
+    digest: 0c3eb129fd7823b81d7645af0805923958138b090bb507c2945681cdcf9f9544
+    home: https://docs.synadia.com/insights
+    maintainers:
+    - name: Synadia
+      url: https://github.com/synadia-io
+    name: insights
+    sources:
+    - https://github.com/synadia-io/helm-charts
+    type: application
+    urls:
+    - https://github.com/synadia-io/helm-charts/releases/download/insights-0.1.9/insights-0.1.9.tgz
+    version: 0.1.9
+  - apiVersion: v2
     appVersion: 1.2.2
     created: "2026-11-13T01:41:17.289455572Z"
     description: Real-time observability for NATS infrastructure
@@ -1504,4 +1520,4 @@ entries:
     urls:
     - https://github.com/synadia-io/helm-charts/releases/download/synadia-server-1.0.0/synadia-server-1.0.0.tgz
     version: 1.0.0
-generated: "2026-11-25T17:36:15.500876774Z"
+generated: "2026-12-02T00:24:13.00689024Z"
