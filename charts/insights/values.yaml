@@ -108,6 +108,14 @@ persistence:
   # its data-dir setting.
   mountPath: /var/lib/insights
 
+# Size the memory limit at config.db.memory-limit + 2Gi + Go's allowance + 320Mi
+# (see Memory in the README), and keep the request equal to it. For the default
+# 4GiB DuckDB limit on a small fleet:
+#   resources:
+#     requests:
+#       memory: 8Gi
+#     limits:
+#       memory: 8Gi
 resources: {}
 
 podAnnotations: {}
@@ -174,4 +182,21 @@ extraVolumeMounts: []
 #         secretKeyRef:
 #           name: secret-name
 #           key: secret-key
+#
+# A notification endpoint in config can reference a variable set here, keeping
+# its secret out of this file:
+#
+#   config:
+#     notifications:
+#       webhook:
+#         - name: alerts
+#           url: https://hooks.example.com/insights
+#           auth-type: bearer
+#           auth-token: "${WEBHOOK_TOKEN}"
+#   extraEnv:
+#     WEBHOOK_TOKEN:
+#       valueFrom:
+#         secretKeyRef:
+#           name: insights-webhook
+#           key: token
 extraEnv: {}
