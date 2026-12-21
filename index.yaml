@@ -819,6 +819,22 @@ entries:
     version: 0.1.0
   mq-gateway:
   - apiVersion: v2
+    appVersion: 0.5.0
+    created: "2026-12-21T14:25:24.394799026Z"
+    description: MQTT and AMQP 1.0 clients on NATS
+    digest: 73589dca7fa8690b6b3227c07c132bf89f1deaa3c09b8c3261f05d1d465b2992
+    home: https://docs.synadia.com/mq-gateway
+    maintainers:
+    - name: Synadia
+      url: https://github.com/synadia-io
+    name: mq-gateway
+    sources:
+    - https://github.com/synadia-io/helm-charts
+    type: application
+    urls:
+    - https://github.com/synadia-io/helm-charts/releases/download/mq-gateway-0.1.2/mq-gateway-0.1.2.tgz
+    version: 0.1.2
+  - apiVersion: v2
     appVersion: 0.4.0
     created: "2026-11-18T23:04:12.581398502Z"
     description: MQTT and AMQP 1.0 clients on NATS
@@ -1520,4 +1536,4 @@ entries:
     urls:
     - https://github.com/synadia-io/helm-charts/releases/download/synadia-server-1.0.0/synadia-server-1.0.0.tgz
     version: 1.0.0
-generated: "2026-12-02T00:24:13.00689024Z"
+generated: "2026-12-21T14:25:24.394976209Z"
