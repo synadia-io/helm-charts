@@ -1,0 +1,23 @@
+{{- if eq (include "mq-gateway.podMode" .) "true" }}
+{{- if gt (len (include "mq-gateway.fullname" .)) 52 }}
+{{- fail (printf "mq-gateway: %q is too long a StatefulSet name: its pods' revision label adds 11 characters, and Kubernetes allows 63. Set fullnameOverride to 52 characters or fewer." (include "mq-gateway.fullname" .)) }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "mq-gateway.fullname" . }}
+  labels:
+    {{- include "mq-gateway.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  serviceName: {{ include "mq-gateway.podsServiceName" . }}
+  # No gateway waits for another, so the pods start and stop together.
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      {{- include "mq-gateway.selectorLabels" . | nindent 6 }}
+  template:
+    {{- include "mq-gateway.podTemplate" . | nindent 4 }}
+{{- end }}

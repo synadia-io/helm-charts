@@ -60,15 +60,29 @@ Config Secret name.
 {{- end }}
 
 {{/*
-The config file the chart writes: values.config with the NATS servers and the
-files the chart mounts filled in. A key set both ways is refused rather than
-one silently winning. Each replica takes its pod name as its gateway id, so a
-fixed id, which every replica would share, is refused too.
+The config file the chart writes: values.config with the NATS servers, the
+files the chart mounts and the Kafka listeners' advertised addresses filled
+in. A key set both ways is refused rather than one silently winning. Each
+replica takes its pod name as its gateway id, so a fixed id, which every
+replica would share, is refused too.
 */}}
 {{- define "mq-gateway.config" -}}
 {{- $config := deepCopy (default dict .Values.config) }}
-{{- if not (or (hasKey $config "mqtt") (hasKey $config "amqp")) }}
-  {{- fail "mq-gateway: config serves no protocol. Add an mqtt or amqp block (even {}), or point configSecret.existingSecret at a complete config file." }}
+{{- if not (or (hasKey $config "mqtt") (hasKey $config "amqp") (hasKey $config "kafka")) }}
+  {{- fail "mq-gateway: config serves no protocol. Add an mqtt, amqp or kafka block (even {}), or point configSecret.existingSecret at a complete config file." }}
+{{- end }}
+{{- if hasKey $config "kafka" }}
+  {{- $given := get $config "kafka" }}
+  {{- if not (or (kindIs "invalid" $given) (kindIs "map" $given)) }}
+    {{- fail (printf "mq-gateway: config.kafka is %v; want a kafka block, even {}, or none." $given) }}
+  {{- end }}
+  {{- $kafka := deepCopy (default dict $given) }}
+  {{- $defined := list }}
+  {{- range include "mq-gateway.kafkaListeners" . | fromYamlArray }}
+    {{- $defined = append $defined .listener }}
+  {{- end }}
+  {{- $_ := set $kafka "listeners" $defined }}
+  {{- $_ := set $config "kafka" $kafka }}
 {{- end }}
 {{- if hasKey $config "id" }}
   {{- fail "mq-gateway: config.id is set, but replicas sharing a sessions bucket need distinct ids; each takes its pod name. Remove config.id." }}
@@ -175,8 +189,8 @@ selects the licensed image.
 
 {{/*
 The listeners the pod and Service expose, as a YAML list of name and port:
-read from the config's mqtt and amqp blocks, each of which listens on its
-protocol's default port when it lists no listeners, or taken from
+read from the config's mqtt, amqp and kafka blocks, each of which listens on
+its protocol's default port when it lists no listeners, or taken from
 configSecret.listeners for an opaque config. A listener's name becomes its
 port name, so it must be one Kubernetes accepts.
 */}}
@@ -202,6 +216,9 @@ port name, so it must be one Kubernetes accepts.
       {{- end }}
     {{- end }}
   {{- end }}
+  {{- range include "mq-gateway.kafkaListeners" . | fromYamlArray }}
+    {{- $listeners = append $listeners (dict "name" .name "port" .port) }}
+  {{- end }}
 {{- end }}
 {{- $seen := dict "monitor" true }}
 {{- range $listeners }}
@@ -214,6 +231,73 @@ port name, so it must be one Kubernetes accepts.
   {{- $_ := set $seen .name true }}
 {{- end }}
 {{- toYaml $listeners }}
+{{- end }}
+
+{{/*
+Whether kafka.advertise is pod: each gateway advertises its own pod's DNS
+name to Kafka clients, so the gateways run as a StatefulSet behind a headless
+Service. Otherwise they advertise the Service's address. Values without a
+kafka map, as `helm upgrade --reuse-values` gives from an older chart, are
+service mode.
+*/}}
+{{- define "mq-gateway.podMode" -}}
+{{- $mode := dig "advertise" "service" (default dict .Values.kafka) }}
+{{- if not (has $mode (list "service" "pod")) }}
+  {{- fail (printf "mq-gateway: kafka.advertise is %q; want service or pod." (toString $mode)) }}
+{{- end }}
+{{- eq $mode "pod" }}
+{{- end }}
+
+{{/*
+The headless Service that gives each pod a DNS name in pod mode.
+*/}}
+{{- define "mq-gateway.podsServiceName" -}}
+{{- printf "%s-pods" (include "mq-gateway.fullname" .) }}
+{{- end }}
+
+{{/*
+The Kafka listeners, as a YAML list of name, port, listener, the listener as
+the config file lists it, and env, the variable the pod sets to the address
+it advertises. They are config.kafka.listeners, or one named kafka on :9092
+when it lists none, or for an opaque config the configSecret.listeners
+marked kafka. A listener that sets advertise keeps it. Otherwise, in service
+mode it advertises the Service's address, so clients in the cluster see one
+broker, and in pod mode it reads KAFKA_ADVERTISE_<NAME>, which each pod sets
+to its own DNS name, so clients see each gateway as a broker.
+*/}}
+{{- define "mq-gateway.kafkaListeners" -}}
+{{- $pod := eq (include "mq-gateway.podMode" .) "true" }}
+{{- $out := list }}
+{{- if .Values.configSecret.existingSecret }}
+  {{- range .Values.configSecret.listeners }}
+    {{- if .kafka }}
+      {{- $env := ternary (printf "KAFKA_ADVERTISE_%s" (toString .name | upper | replace "-" "_")) "" $pod }}
+      {{- $out = append $out (dict "name" .name "port" .port "env" $env) }}
+    {{- end }}
+  {{- end }}
+{{- else if hasKey .Values.config "kafka" }}
+  {{- $block := default dict (get .Values.config "kafka") }}
+  {{- $defined := default (list (dict "name" "kafka" "addr" ":9092")) (get $block "listeners") }}
+  {{- range $i, $l := $defined }}
+    {{- $port := regexFind "[0-9]+$" (toString (get $l "addr")) }}
+    {{- if not $port }}
+      {{- fail (printf "mq-gateway: config.kafka.listeners[%d].addr %q names no port." $i (toString (get $l "addr"))) }}
+    {{- end }}
+    {{- $name := get $l "name" | default (ternary "kafka" (printf "kafka-%d" $i) (eq $i 0)) }}
+    {{- $listener := deepCopy $l }}
+    {{- $env := "" }}
+    {{- if not (get $listener "advertise") }}
+      {{- if $pod }}
+        {{- $env = printf "KAFKA_ADVERTISE_%s" ($name | upper | replace "-" "_") }}
+        {{- $_ := set $listener "advertise" (printf "env://%s" $env) }}
+      {{- else }}
+        {{- $_ := set $listener "advertise" (printf "%s.%s.svc:%s" (include "mq-gateway.fullname" $) $.Release.Namespace $port) }}
+      {{- end }}
+    {{- end }}
+    {{- $out = append $out (dict "name" $name "port" (atoi $port) "listener" $listener "env" $env) }}
+  {{- end }}
+{{- end }}
+{{- toYaml $out }}
 {{- end }}
 
 {{/*

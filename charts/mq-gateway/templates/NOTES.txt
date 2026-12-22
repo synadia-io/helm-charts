@@ -1,13 +1,40 @@
+{{- $pod := eq (include "mq-gateway.podMode" .) "true" -}}
 MQ Gateway is available inside the cluster at {{ include "mq-gateway.fullname" . }}.{{ .Release.Namespace }}.svc on:
 {{- range include "mq-gateway.listeners" . | fromYamlArray }}
   {{ .name }}: {{ .port }}
+{{- end }}
+{{- with include "mq-gateway.kafkaListeners" . | fromYamlArray }}
+
+Kafka clients bootstrap from the Service, then connect to the address their
+listener advertises. Gateways that advertise one address are one broker:
+{{- range . }}
+  {{ .name }}: {{ if .env }}<pod>.{{ include "mq-gateway.podsServiceName" $ }}.{{ $.Release.Namespace }}.svc:{{ .port }}, a broker per gateway{{ else if .listener }}{{ .listener.advertise }}{{ else }}as the config file sets it{{ end }}
+{{- end }}
+{{- if $pod }}
+
+The gateways find each other on $MQG.kafka.brokers: the gateway user needs
+publish and subscribe there, or each gateway lists only itself.
+{{- end }}
+{{- $tls := or $.Values.tls.existingSecret (and (not $.Values.configSecret.existingSecret) $.Values.config.tls) }}
+
+To list the brokers from inside the cluster as a NATS user:
+
+  kubectl run kcat --rm -it --restart=Never --image=edenhill/kcat:1.7.1 -- \
+    -b {{ include "mq-gateway.fullname" $ }}.{{ $.Release.Namespace }}.svc:{{ (first .).port }} -L \
+    -X security.protocol={{ ternary "SASL_SSL" "SASL_PLAINTEXT" (not (empty $tls)) }} -X sasl.mechanisms=PLAIN \
+    -X sasl.username=<user> -X sasl.password=<password>
+{{- if $tls }}
+
+The listeners take TLS, so kcat also needs the CA that signed the gateway's
+certificate, as -X ssl.ca.location=<file>.
+{{- end }}
 {{- end }}
 
 The gateway creates no streams or KV buckets. Until those its config names
 exist, it refuses the clients that need them, and /healthz names what is
 missing:
 
-  kubectl port-forward deployment/{{ include "mq-gateway.fullname" . }} {{ include "mq-gateway.monitorPort" . }}
+  kubectl port-forward {{ ternary "statefulset" "deployment" $pod }}/{{ include "mq-gateway.fullname" . }} {{ include "mq-gateway.monitorPort" . }}
   curl http://127.0.0.1:{{ include "mq-gateway.monitorPort" . }}/healthz
 
 `mq-gateway generate --config <file> --format nats-cli` prints the nats CLI

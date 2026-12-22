@@ -1,0 +1,23 @@
+{{- if eq (include "mq-gateway.podMode" .) "true" }}
+# Each pod's DNS name, which its Kafka listeners advertise. The other
+# gateways send clients to a pod once it announces itself, which can be
+# before the kubelet sees it ready, so its name resolves before then.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "mq-gateway.podsServiceName" . }}
+  labels:
+    {{- include "mq-gateway.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "mq-gateway.selectorLabels" . | nindent 4 }}
+  ports:
+    {{- range include "mq-gateway.kafkaListeners" . | fromYamlArray }}
+    - name: {{ .name }}
+      port: {{ .port }}
+      targetPort: {{ .name }}
+      protocol: TCP
+    {{- end }}
+{{- end }}
