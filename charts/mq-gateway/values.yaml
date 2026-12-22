@@ -3,15 +3,17 @@
 # one-for-one, with the NATS connection, TLS files and license taken from the
 # `nats`, `tls` and `license` values below instead.
 #
-# A deployable config serves MQTT, AMQP or both: add an `mqtt` or `amqp`
-# block, even an empty one. The chart refuses to render without one.
+# A deployable config serves one or more of MQTT, AMQP and Kafka: add an
+# `mqtt`, `amqp` or `kafka` block, even an empty one. The chart refuses to
+# render without one. A Kafka listener without `advertise` gets one from
+# `kafka.advertise` below.
 #
 # The streams and KV buckets the routing names (`bindings`,
-# `mqtt.retained`, `mqtt.sessions`, `amqp.delivery-counts`) must be created
-# in NATS; the chart does not create them. Until they exist the gateway
-# refuses those clients and /readyz stays 200, /healthz names what is
-# missing. `mq-gateway generate --config <file> --format nats-cli` prints the
-# nats CLI commands that create them.
+# `mqtt.retained`, `mqtt.sessions`, `amqp.delivery-counts`,
+# `kafka.groups`) must be created in NATS; the chart does not create them.
+# Until they exist the gateway refuses those clients and /readyz stays 200,
+# /healthz names what is missing. `mq-gateway generate --config <file>
+# --format nats-cli` prints the nats CLI commands that create them.
 config:
   # The health endpoints the probes use. Only the kubelet needs to reach
   # them; the Service does not expose this port.
@@ -42,7 +44,7 @@ nats:
     cert: tls.crt
     key: tls.key
 
-# TLS on every MQTT and AMQP listener (mqtts://, wss://, amqps://), from a
+# TLS on every listener (mqtts://, wss://, amqps://, Kafka SSL), from a
 # kubernetes.io/tls Secret you manage, mounted at /etc/mq-gateway/tls and
 # set as `tls`. A ca key makes every client present a certificate it signed.
 tls:
@@ -94,7 +96,8 @@ configSecret:
 replicas: 2
 
 # Bring each new gateway up and ready before an old one stops, so a rollout
-# never runs with fewer gateways than replicas.
+# never runs with fewer gateways than replicas. The Deployment's only: in
+# pod mode the StatefulSet replaces one pod at a time.
 updateStrategy:
   type: RollingUpdate
   rollingUpdate:
@@ -130,11 +133,27 @@ serviceAccount:
   annotations: {}
 
 # One Service with a port per listener in the config, named for the listener
-# (or "mqtt", "amqp", "mqtt-1", ... when it has no name). Clients need no
-# affinity: any gateway serves any client.
+# (or "mqtt", "amqp", "kafka", "mqtt-1", ... when it has no name). Clients
+# need no affinity: any gateway serves any client.
 service:
   type: ClusterIP
   annotations: {}
+
+kafka:
+  # The address a Kafka listener without its own `advertise` sends clients
+  # to after they bootstrap.
+  #
+  # "service": every gateway advertises the Service,
+  # <fullname>.<namespace>.svc:<port>, so clients see one broker and the
+  # Service picks a gateway for each connection.
+  #
+  # "pod": the gateways run as a StatefulSet with a headless Service,
+  # <fullname>-pods, and each advertises its own pod,
+  # <pod>.<fullname>-pods.<namespace>.svc:<port>, so clients see one broker
+  # per gateway and spread partitions across them. The gateway user needs
+  # publish and subscribe on $MQG.kafka.brokers, or each gateway lists only
+  # itself. A rollout replaces one pod at a time, each after its drain.
+  advertise: service
 
 resources: {}
 

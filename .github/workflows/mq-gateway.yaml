@@ -23,6 +23,9 @@ jobs:
       run: |
         helm lint --strict charts/mq-gateway \
           --set nats.url=nats://nats:4222 --set-json 'config.mqtt={}'
+        helm lint --strict charts/mq-gateway \
+          --set nats.url=nats://nats:4222 --set-json 'config.kafka={}' \
+          --set kafka.advertise=pod
 
     - name: Test rendered variants
       shell: bash
@@ -69,6 +72,51 @@ jobs:
         grep -q 'containerPort: 8080' /tmp/listeners.yaml
         grep -q 'containerPort: 5672' /tmp/listeners.yaml
 
+        # A Kafka block without listeners listens on 9092. Every gateway
+        # advertises the Service, so clients in the cluster see one broker.
+        helm template kafka charts/mq-gateway -n apps \
+          --set nats.url=nats://nats:4222 --set-json 'config.kafka={}' > /tmp/kafka.yaml
+        grep -q 'kind: Deployment' /tmp/kafka.yaml
+        grep -q 'containerPort: 9092' /tmp/kafka.yaml
+        grep -q ' port: 9092' /tmp/kafka.yaml
+        grep -qF 'advertise: kafka-mq-gateway.apps.svc:9092' /tmp/kafka.yaml
+
+        # In pod mode each gateway advertises its own pod's DNS name, from a
+        # StatefulSet behind a headless Service. The variable follows MQG_ID,
+        # which Kubernetes expands only in a later one. A listener's own
+        # advertise is kept.
+        helm template kafka charts/mq-gateway -n apps \
+          --set nats.url=nats://nats:4222 --set kafka.advertise=pod \
+          --set-json 'config.kafka={"listeners":[{"addr":":9092"},{"name":"kafka-ext","addr":":9094","advertise":"kafka.example.com:9094"}]}' \
+          > /tmp/kafka-pod.yaml
+        grep -q 'kind: StatefulSet' /tmp/kafka-pod.yaml
+        refused grep -q 'kind: Deployment' /tmp/kafka-pod.yaml
+        grep -q 'serviceName: kafka-mq-gateway-pods' /tmp/kafka-pod.yaml
+        grep -q 'clusterIP: None' /tmp/kafka-pod.yaml
+        grep -q 'publishNotReadyAddresses: true' /tmp/kafka-pod.yaml
+        grep -q 'controller-revision-hash' /tmp/kafka-pod.yaml
+        grep -qF 'advertise: env://KAFKA_ADVERTISE_KAFKA' /tmp/kafka-pod.yaml
+        grep -qF 'value: "$(MQG_ID).kafka-mq-gateway-pods.apps.svc:9092"' /tmp/kafka-pod.yaml
+        awk '/name: MQG_ID/ { id = NR } /name: KAFKA_ADVERTISE_KAFKA$/ { v = NR }
+          END { exit !(id && v > id) }' /tmp/kafka-pod.yaml
+        grep -qF 'advertise: kafka.example.com:9094' /tmp/kafka-pod.yaml
+        refused grep -q 'KAFKA_ADVERTISE_KAFKA_EXT' /tmp/kafka-pod.yaml
+
+        # An opaque config reads the pod's address from the variable the
+        # chart sets for each listener marked kafka, and only those.
+        helm template kafka charts/mq-gateway -n apps --set kafka.advertise=pod \
+          --set configSecret.existingSecret=my-config \
+          --set-json 'configSecret.listeners=[{"name":"mqtt","port":1883},{"name":"kafka-in","port":9093,"kafka":true}]' \
+          > /tmp/kafka-opaque.yaml
+        grep -A1 'name: KAFKA_ADVERTISE_KAFKA_IN$' /tmp/kafka-opaque.yaml \
+          | grep -qF 'value: "$(MQG_ID).kafka-mq-gateway-pods.apps.svc:9093"'
+        refused grep -q 'KAFKA_ADVERTISE_MQTT' /tmp/kafka-opaque.yaml
+
+        # Values from an older chart, as `helm upgrade --reuse-values` gives,
+        # have no kafka map, and render as service mode.
+        helm template reuse charts/mq-gateway "${base[@]}" --set kafka=null \
+          | grep -q 'kind: Deployment'
+
         # Mounted credentials and TLS are named in the config file.
         helm template secrets charts/mq-gateway "${base[@]}" \
           --set nats.credentials.existingSecret=gw-creds \
@@ -95,7 +143,9 @@ jobs:
         # Configs that cannot deploy must fail to render: no protocol, no
         # NATS servers, a shared gateway id, a listener name Kubernetes
         # refuses as a port name, no health port, a lame duck duration it
-        # cannot read, servers given twice.
+        # cannot read, servers given twice, an unknown Kafka advertise mode,
+        # a Kafka listener without a port, a kafka block that is no block, a
+        # StatefulSet name too long for its pods' labels.
         rejects 'serves no protocol' helm template invalid charts/mq-gateway --set nats.url=nats://nats:4222
         rejects 'nats.url is required' helm template invalid charts/mq-gateway --set-json 'config.mqtt={}'
         rejects 'config.id is set' helm template invalid charts/mq-gateway "${base[@]}" --set config.id=gw
@@ -105,5 +155,11 @@ jobs:
         rejects 'config.monitor.addr is required' helm template invalid charts/mq-gateway "${base[@]}" --set config.monitor=null
         rejects 'is not a duration' helm template invalid charts/mq-gateway "${base[@]}" --set config.ldm.duration=2x
         rejects 'not config.nats.url' helm template invalid charts/mq-gateway "${base[@]}" --set config.nats.url=nats://other:4222
+        rejects 'want service or pod' helm template invalid charts/mq-gateway "${base[@]}" --set kafka.advertise=node
+        rejects 'names no port' helm template invalid charts/mq-gateway --set nats.url=nats://nats:4222 \
+          --set-json 'config.kafka={"listeners":[{"addr":"kafka"}]}'
+        rejects 'want a kafka block' helm template invalid charts/mq-gateway "${base[@]}" --set config.kafka=false
+        rejects 'too long a StatefulSet name' helm template invalid charts/mq-gateway "${base[@]}" \
+          --set kafka.advertise=pod --set fullnameOverride=mq-gateway-with-a-release-name-longer-than-fifty-two-x
 
         helm package charts/mq-gateway --destination /tmp

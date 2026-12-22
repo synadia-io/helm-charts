@@ -1,8 +1,8 @@
 apiVersion: v2
 name: mq-gateway
-description: MQTT and AMQP 1.0 clients on NATS
+description: MQTT, AMQP 1.0 and Kafka clients on NATS
 type: application
-version: "0.1.2"
+version: "0.2.0"
 appVersion: "0.5.0"
 home: https://docs.synadia.com/mq-gateway
 sources:
